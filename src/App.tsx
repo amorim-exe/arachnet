@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useMemo, createContext, useContext } from 'react';
 import { setThemeCookie, getThemeCookie, setLanguageCookie, getLanguageCookie } from './utils/cookies';
 import {
   ReactFlow,
@@ -47,7 +47,10 @@ import {
   Copy,
   Check,
   Layout,
-  HelpCircle
+  HelpCircle,
+  AlertTriangle,
+  Info,
+  Lock
 } from 'lucide-react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -60,6 +63,7 @@ function cn(...inputs: ClassValue[]) {
 
 // --- Types ---
 import { NodeType, Field, Language, Endpoint, Rule } from './types';
+import { computeInsights, type NodeInsight, type EndpointBadge } from './generators/insights';
 
 // --- Translations ---
 const translations = {
@@ -244,6 +248,7 @@ const PropertiesPanel = ({
   theme: 'dark' | 'light';
 }) => {
   const t = translations[lang];
+  const insight = useContext(InsightsContext).get(selectedNode?.id ?? '');
 
   if (!selectedNode) return (
     <div className={cn(
@@ -300,6 +305,25 @@ const PropertiesPanel = ({
             className={inputClasses}
           />
         </div>
+
+        {/* What the generator will do with this block */}
+        {insight && insight.notes.length > 0 && (
+          <div className="space-y-2">
+            {insight.notes.map((note, i) => (
+              <div key={i} className={cn(
+                "flex gap-2 text-[11px] leading-snug rounded-md border px-3 py-2",
+                note.level === 'warning'
+                  ? "bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400"
+                  : theme === 'dark' ? "bg-slate-800/60 border-slate-700 text-slate-300" : "bg-slate-50 border-slate-200 text-slate-600"
+              )}>
+                {note.level === 'warning'
+                  ? <AlertTriangle size={14} className="shrink-0 mt-px" />
+                  : <Info size={14} className="shrink-0 mt-px text-blue-400" />}
+                <span>{note.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Connections Section */}
         <div className={cn("pt-4 border-t transition-colors", theme === 'dark' ? "border-slate-800" : "border-slate-100")}>
@@ -517,6 +541,25 @@ const PropertiesPanel = ({
                       onUpdateNode(selectedNode.id, { ...data, endpoints });
                     }}
                   />
+                  {insight?.endpointBadges?.[idx] && (
+                    <div className="space-y-1">
+                      <EndpointBadgeView badge={insight.endpointBadges[idx]!} />
+                      {insight.endpointBadges[idx]!.kind !== 'crud' && (
+                        <p className={cn("text-[10px] leading-snug", theme === 'dark' ? "text-slate-500" : "text-slate-400")}>
+                          {insight.endpointBadges[idx]!.detail}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {(data.endpoints || []).length === 0 && (insight?.autoEndpoints || []).map((a, i) => (
+                <div key={`auto-${i}`} className={cn(
+                  "flex items-center justify-between gap-2 px-2 py-1.5 border border-dashed rounded-md text-[10px] font-mono",
+                  theme === 'dark' ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"
+                )}>
+                  <span className="truncate">{a.method} {a.path}</span>
+                  <EndpointBadgeView badge={a.badge} />
                 </div>
               ))}
             </div>
@@ -527,14 +570,65 @@ const PropertiesPanel = ({
   );
 };
 
+// --- Generator insights (what the generated code will do with each block) ---
+
+const InsightsContext = createContext<Map<string, NodeInsight>>(new Map());
+
+const BADGE_STYLES: Record<EndpointBadge['kind'], string> = {
+  crud: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
+  rule: 'bg-purple-500/15 text-purple-500 border-purple-500/30',
+  stub: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+};
+
+const EndpointBadgeView = ({ badge, size = 'sm' }: { badge: EndpointBadge; size?: 'xs' | 'sm' }) => (
+  <span
+    title={badge.detail}
+    className={cn(
+      'inline-flex items-center rounded border font-semibold whitespace-nowrap max-w-full truncate',
+      size === 'xs' ? 'text-[7px] px-1 leading-[12px]' : 'text-[9px] px-1.5 py-0.5',
+      BADGE_STYLES[badge.kind]
+    )}
+  >
+    {badge.label}
+  </span>
+);
+
+/** Warning / lock indicators shown in a node's header. */
+const NodeStatus = ({ insight }: { insight?: NodeInsight }) => {
+  if (!insight) return null;
+  const warnings = insight.notes.filter(n => n.level === 'warning');
+  return (
+    <span className="ml-auto flex items-center gap-1 pl-2">
+      {insight.protected && <Lock size={11} className="text-red-400" aria-label="JWT" />}
+      {warnings.length > 0 && (
+        <span
+          title={warnings.map(w => w.message).join('\n')}
+          className="flex items-center gap-0.5 text-amber-500 text-[9px] font-bold"
+        >
+          <AlertTriangle size={11} />
+          {warnings.length > 1 && warnings.length}
+        </span>
+      )}
+    </span>
+  );
+};
+
+const hasWarnings = (insight?: NodeInsight) => !!insight?.notes.some(n => n.level === 'warning');
+
 // --- Node Components ---
 
-const ModelNode = ({ data }: any) => (
-  <div className="bg-[var(--bg-node)] border-2 border-blue-500/50 rounded-lg p-4 shadow-xl min-w-[180px] relative transition-colors">
+const ModelNode = ({ id, data }: any) => {
+  const insight = useContext(InsightsContext).get(id);
+  return (
+  <div className={cn(
+    "bg-[var(--bg-node)] border-2 border-blue-500/50 rounded-lg p-4 shadow-xl min-w-[180px] relative transition-colors",
+    hasWarnings(insight) && "border-dashed"
+  )}>
     <Handle type="target" position={Position.Top} className="!bg-blue-500 !w-3 !h-3" />
     <div className="flex items-center gap-2 mb-3 border-b border-[var(--border-node)] pb-2">
       <Box size={16} className="text-blue-500 dark:text-blue-400" />
       <span className="font-bold text-sm text-[var(--text-node-title)]">{data.label}</span>
+      <NodeStatus insight={insight} />
     </div>
     <div className="space-y-1">
       {data.fields?.map((f: any, i: number) => (
@@ -549,19 +643,33 @@ const ModelNode = ({ data }: any) => (
     </div>
     <Handle type="source" position={Position.Bottom} className="!bg-blue-500 !w-3 !h-3" />
   </div>
-);
+  );
+};
 
-const GenericNode = ({ data, icon: Icon, colorClass }: any) => (
+const MAX_NODE_ENDPOINTS = 4;
+
+const GenericNode = ({ id, data, icon: Icon, colorClass }: any) => {
+  const insight = useContext(InsightsContext).get(id);
+  const endpoints: any[] = data.endpoints || [];
+  const auto = endpoints.length === 0 ? insight?.autoEndpoints || [] : [];
+  const rows = endpoints.length
+    ? endpoints.map((e: any, i: number) => ({ method: e.method, path: e.path, badge: insight?.endpointBadges?.[i] }))
+    : auto.map(a => ({ method: a.method, path: a.path, badge: a.badge }));
+  const hidden = rows.length - MAX_NODE_ENDPOINTS;
+
+  return (
   <div className={cn(
-    "bg-[var(--bg-node)] border-2 rounded-lg p-4 shadow-xl min-w-[180px] relative transition-colors",
-    colorClass
+    "bg-[var(--bg-node)] border-2 rounded-lg p-4 shadow-xl min-w-[180px] max-w-[280px] relative transition-colors",
+    colorClass,
+    hasWarnings(insight) && "border-dashed"
   )}>
     <Handle type="target" position={Position.Top} className="!w-3 !h-3" />
     <div className="flex items-center gap-2 mb-2">
       <Icon size={16} />
       <span className="font-bold text-sm text-[var(--text-node-title)]">{data.label}</span>
+      <NodeStatus insight={insight} />
     </div>
-    
+
     {/* Visual indicators for rules/endpoints */}
     <div className="space-y-1 mt-2">
       {data.rules?.slice(0, 2).map((r: any, i: number) => (
@@ -569,16 +677,26 @@ const GenericNode = ({ data, icon: Icon, colorClass }: any) => (
           <Zap size={8} /> {r.name}
         </div>
       ))}
-      {data.endpoints?.slice(0, 2).map((e: any, i: number) => (
-        <div key={i} className="flex items-center gap-1 text-[8px] text-[var(--text-node-body)]">
-          <Activity size={8} /> {e.method} {e.path}
+      {rows.slice(0, MAX_NODE_ENDPOINTS).map((row, i) => (
+        <div key={i} className={cn(
+          "flex items-center justify-between gap-2 text-[8px] text-[var(--text-node-body)]",
+          endpoints.length === 0 && "opacity-70 italic"
+        )}>
+          <span className="flex items-center gap-1 font-mono truncate">
+            <Activity size={8} className="shrink-0" /> {row.method} {row.path}
+          </span>
+          {row.badge && <EndpointBadgeView badge={row.badge} size="xs" />}
         </div>
       ))}
+      {hidden > 0 && (
+        <div className="text-[8px] text-[var(--text-node-body)] opacity-60">+{hidden}</div>
+      )}
     </div>
-    
+
     <Handle type="source" position={Position.Bottom} className="!w-3 !h-3" />
   </div>
-);
+  );
+};
 
 const nodeTypes = {
   model: ModelNode,
@@ -615,6 +733,11 @@ export default function App() {
     const savedTheme = getThemeCookie();
     return savedTheme || 'dark';
   });
+  // Only labels, data and connections matter to the generator, not positions,
+  // so dragging a node does not recompute everything.
+  const graphKey = JSON.stringify([nodes.map(n => [n.id, n.type, n.data]), edges.map(e => [e.source, e.target])]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const insights = useMemo(() => computeInsights(nodes, edges, lang), [graphKey, lang]);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewFiles, setPreviewFiles] = useState<Record<string, string>>({});
@@ -1085,6 +1208,7 @@ export default function App() {
         "flex-1 relative transition-colors duration-300",
         theme === 'dark' ? "bg-slate-950" : "bg-slate-50"
       )} ref={reactFlowWrapper}>
+        <InsightsContext.Provider value={insights}>
         <ReactFlowProvider>
           <ReactFlow
             nodes={nodes}
@@ -1147,6 +1271,7 @@ export default function App() {
             </Panel>
           </ReactFlow>
         </ReactFlowProvider>
+        </InsightsContext.Provider>
       </main>
 
       {/* Properties Panel */}
@@ -1154,8 +1279,9 @@ export default function App() {
         "w-80 border-l z-10 transition-colors duration-300",
         theme === 'dark' ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"
       )}>
-        <PropertiesPanel 
-          selectedNode={selectedNode} 
+        <InsightsContext.Provider value={insights}>
+        <PropertiesPanel
+          selectedNode={selectedNode}
           nodes={nodes}
           edges={edges}
           onUpdateNode={onUpdateNode}
@@ -1164,6 +1290,7 @@ export default function App() {
           lang={lang}
           theme={theme}
         />
+        </InsightsContext.Provider>
       </aside>
 
       {/* Code Preview Modal */}
