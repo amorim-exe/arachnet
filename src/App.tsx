@@ -64,6 +64,8 @@ function cn(...inputs: ClassValue[]) {
 // --- Types ---
 import { NodeType, Field, Language, Endpoint, Rule } from './types';
 import { computeInsights, type NodeInsight, type EndpointBadge } from './generators/insights';
+import { templates, type Template } from "./templates";
+import { buildPlan } from "./generators/plan";
 
 // --- Translations ---
 const translations = {
@@ -93,6 +95,14 @@ const translations = {
     examples: "Load Example",
     authExample: "Auth System",
     ecommerceExample: "E-commerce API",
+    templates: "Templates",
+    templatesTitle: "Start from a template",
+    templatesSubtitle: "Ready-made architectures that generate a working API. Pick one and adapt it.",
+    useTemplate: "Use template",
+    blankCanvas: "Blank canvas",
+    blankCanvasDescription: "Start from scratch and drag your own blocks.",
+    templateReplaceConfirm: "Picking a template replaces the diagram currently on the canvas.",
+    templateStats: (models: number, endpoints: number) => `${models} models · ${endpoints} endpoints`,
     help: "Documentation",
     helpContent: {
       intro: "Welcome to Arachnet! The visual architecture tool for developers.",
@@ -156,6 +166,14 @@ const translations = {
     examples: "Carregar Exemplo",
     authExample: "Sistema de Autenticação",
     ecommerceExample: "API de E-commerce",
+    templates: "Templates",
+    templatesTitle: "Comece por um template",
+    templatesSubtitle: "Arquiteturas prontas que geram uma API funcionando. Escolha uma e adapte.",
+    useTemplate: "Usar template",
+    blankCanvas: "Canvas em branco",
+    blankCanvasDescription: "Comece do zero e arraste seus próprios blocos.",
+    templateReplaceConfirm: "Escolher um template substitui o diagrama que está no canvas.",
+    templateStats: (models: number, endpoints: number) => `${models} models · ${endpoints} endpoints`,
     help: "Documentação",
     helpContent: {
       intro: "Bem-vindo ao Arachnet! A ferramenta de arquitetura visual para desenvolvedores.",
@@ -615,6 +633,113 @@ const NodeStatus = ({ insight }: { insight?: NodeInsight }) => {
 
 const hasWarnings = (insight?: NodeInsight) => !!insight?.notes.some(n => n.level === 'warning');
 
+// --- Templates gallery ---
+
+const ACCENTS: Record<Template['accent'], string> = {
+  blue: 'text-blue-500 bg-blue-500/10',
+  emerald: 'text-emerald-500 bg-emerald-500/10',
+  purple: 'text-purple-500 bg-purple-500/10',
+  orange: 'text-orange-500 bg-orange-500/10',
+  cyan: 'text-cyan-500 bg-cyan-500/10',
+  slate: 'text-slate-400 bg-slate-500/10',
+};
+
+const TemplatesGallery = ({ lang, theme, onClose, onPick, replacesWork }: {
+  replacesWork: boolean;
+  lang: Language;
+  theme: 'dark' | 'light';
+  onClose: () => void;
+  onPick: (template: Template | null) => void;
+}) => {
+  const t = translations[lang];
+  const stats = useMemo(() => Object.fromEntries(templates.map(tpl => {
+    const plan = buildPlan(tpl.build());
+    const endpoints = plan.routes.reduce((n, r) => n + r.endpoints.length, 0) + (plan.auth.enabled ? 3 : 0);
+    return [tpl.id, t.templateStats(plan.models.length, endpoints)];
+  })), [lang]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const card = cn(
+    "group text-left flex flex-col gap-3 p-5 rounded-xl border transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50",
+    theme === 'dark' ? "bg-slate-900 border-slate-800 hover:border-slate-600" : "bg-white border-slate-200 hover:border-slate-400"
+  );
+  const muted = theme === 'dark' ? "text-slate-400" : "text-slate-500";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-10 bg-black/60 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="templates-title"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={cn(
+          "w-full max-w-5xl max-h-full overflow-y-auto rounded-2xl shadow-2xl border p-6 sm:p-8",
+          theme === 'dark' ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"
+        )}
+      >
+        <div className="flex items-start justify-between gap-4 mb-6">
+          <div>
+            <h2 id="templates-title" className={cn("text-2xl font-display font-bold", theme === 'dark' ? "text-white" : "text-slate-900")}>
+              {t.templatesTitle}
+            </h2>
+            <p className={cn("text-sm mt-1", muted)}>{t.templatesSubtitle}</p>
+            {replacesWork && (
+              <p className="mt-3 inline-flex items-center gap-2 text-xs rounded-md border px-3 py-1.5 bg-amber-500/10 border-amber-500/30 text-amber-500">
+                <AlertTriangle size={14} /> {t.templateReplaceConfirm}
+              </p>
+            )}
+          </div>
+          <button onClick={onClose} aria-label="Close" className={cn("p-2 rounded-md transition-colors", muted, "hover:bg-slate-500/10")}>
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {templates.map(tpl => (
+            <button key={tpl.id} className={card} onClick={() => onPick(tpl)}>
+              <div className="flex items-center gap-3">
+                <span className={cn("p-2 rounded-lg", ACCENTS[tpl.accent])}><Layout size={18} /></span>
+                <span className={cn("font-display font-bold", theme === 'dark' ? "text-white" : "text-slate-900")}>{tpl.title[lang]}</span>
+              </div>
+              <p className={cn("text-sm leading-relaxed flex-1", muted)}>{tpl.description[lang]}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {tpl.tags.map(tag => (
+                  <span key={tag.en} className={cn(
+                    "text-[10px] px-2 py-0.5 rounded-full border",
+                    theme === 'dark' ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"
+                  )}>{tag[lang]}</span>
+                ))}
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className={cn("text-[11px] font-mono", muted)}>{stats[tpl.id]}</span>
+                <span className="text-xs font-semibold text-blue-500 flex items-center gap-1 group-hover:gap-2 transition-all">
+                  {t.useTemplate} <ChevronRight size={14} />
+                </span>
+              </div>
+            </button>
+          ))}
+
+          <button className={cn(card, "border-dashed")} onClick={() => onPick(null)}>
+            <div className="flex items-center gap-3">
+              <span className={cn("p-2 rounded-lg", ACCENTS.slate)}><Plus size={18} /></span>
+              <span className={cn("font-display font-bold", theme === 'dark' ? "text-white" : "text-slate-900")}>{t.blankCanvas}</span>
+            </div>
+            <p className={cn("text-sm leading-relaxed flex-1", muted)}>{t.blankCanvasDescription}</p>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // --- Node Components ---
 
 const ModelNode = ({ id, data }: any) => {
@@ -743,6 +868,11 @@ export default function App() {
   const [previewFiles, setPreviewFiles] = useState<Record<string, string>>({});
   const [selectedPreviewFile, setSelectedPreviewFile] = useState<string | null>(null);
   const [isDocsOpen, setIsDocsOpen] = useState(false);
+  // Show the gallery on a first visit, unless the user opened a shared project link.
+  const [isTemplatesOpen, setIsTemplatesOpen] = useState(() =>
+    !new URLSearchParams(window.location.search).has("project") && !localStorage.getItem("arachnet.seenTemplates"));
+  const [flowKey, setFlowKey] = useState(0);
+  useEffect(() => { if (isTemplatesOpen) localStorage.setItem("arachnet.seenTemplates", "1"); }, [isTemplatesOpen]);
   const [openApiSpec, setOpenApiSpec] = useState<any>(null);
   const [isShared, setIsShared] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
@@ -805,38 +935,13 @@ export default function App() {
     }
   };
 
-  const loadExample = (type: 'auth' | 'ecommerce') => {
-    if (type === 'auth') {
-      const exampleNodes: any[] = [
-        { id: '1', type: 'model', position: { x: 100, y: 100 }, data: { label: 'User', fields: [{ name: 'email', type: 'String', required: true }, { name: 'password', type: 'String', required: true }] } },
-        { id: '2', type: 'service', position: { x: 400, y: 100 }, data: { label: 'AuthService', rules: [{ name: 'Register', description: 'Create new user' }, { name: 'Login', description: 'Authenticate user' }] } },
-        { id: '3', type: 'controller', position: { x: 700, y: 100 }, data: { label: 'AuthController', rules: [{ name: 'handleRegister', description: 'Call AuthService.Register' }] } },
-        { id: '4', type: 'route', position: { x: 1000, y: 100 }, data: { label: 'AuthRoutes', endpoints: [{ method: 'POST', path: '/register', name: 'Register' }, { method: 'POST', path: '/login', name: 'Login' }] } },
-      ];
-      const exampleEdges: any[] = [
-        { id: 'e1-2', source: '1', target: '2' },
-        { id: 'e2-3', source: '2', target: '3' },
-        { id: 'e3-4', source: '3', target: '4' },
-      ];
-      setNodes(exampleNodes);
-      setEdges(exampleEdges);
-    } else if (type === 'ecommerce') {
-      const exampleNodes: any[] = [
-        { id: '1', type: 'model', position: { x: 100, y: 100 }, data: { label: 'Product', fields: [{ name: 'name', type: 'String', required: true }, { name: 'price', type: 'Number', required: true }] } },
-        { id: '2', type: 'model', position: { x: 100, y: 300 }, data: { label: 'Order', fields: [{ name: 'total', type: 'Number', required: true }] } },
-        { id: '3', type: 'service', position: { x: 400, y: 200 }, data: { label: 'StoreService', rules: [{ name: 'CreateOrder', description: 'Process checkout' }] } },
-        { id: '4', type: 'controller', position: { x: 700, y: 200 }, data: { label: 'StoreController' } },
-        { id: '5', type: 'route', position: { x: 1000, y: 200 }, data: { label: 'StoreRoutes', endpoints: [{ method: 'GET', path: '/products', name: 'ListProducts' }, { method: 'POST', path: '/checkout', name: 'Checkout' }] } },
-      ];
-      const exampleEdges: any[] = [
-        { id: 'e1-3', source: '1', target: '3' },
-        { id: 'e2-3', source: '2', target: '3' },
-        { id: 'e3-4', source: '3', target: '4' },
-        { id: 'e4-5', source: '4', target: '5' },
-      ];
-      setNodes(exampleNodes);
-      setEdges(exampleEdges);
-    }
+  const applyTemplate = (template: Template | null) => {
+    const { nodes: next, edges: nextEdges } = template ? template.build() : { nodes: [], edges: [] };
+    setNodes(next);
+    setEdges(nextEdges);
+    setSelectedNodeId(null);
+    setIsTemplatesOpen(false);
+    setFlowKey(k => k + 1); // remount React Flow so fitView frames the new diagram
   };
 
   const onDragOver = useCallback((event: React.DragEvent) => {
@@ -1168,27 +1273,16 @@ export default function App() {
           </button>
           
           <div className="pt-4 border-t border-slate-800 space-y-2">
-            <p className="text-[10px] text-slate-500 uppercase tracking-widest px-1">{t.examples}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button 
-                onClick={() => loadExample('auth')}
+            <div>
+              <button
+                onClick={() => setIsTemplatesOpen(true)}
                 className={cn(
-                  "flex flex-col items-center gap-1 p-2 rounded-lg border text-[10px] transition-all",
-                  theme === 'dark' ? "bg-slate-900 border-slate-800 hover:bg-slate-800 text-slate-400" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"
+                  "w-full flex items-center justify-center gap-2 font-medium py-2 rounded-lg transition-all border",
+                  theme === 'dark' ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700" : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
                 )}
               >
-                <Layout size={14} className="text-blue-500" />
-                {t.authExample}
-              </button>
-              <button 
-                onClick={() => loadExample('ecommerce')}
-                className={cn(
-                  "flex flex-col items-center gap-1 p-2 rounded-lg border text-[10px] transition-all",
-                  theme === 'dark' ? "bg-slate-900 border-slate-800 hover:bg-slate-800 text-slate-400" : "bg-white border-slate-200 hover:bg-slate-50 text-slate-600"
-                )}
-              >
-                <Layout size={14} className="text-emerald-500" />
-                {t.ecommerceExample}
+                <Layout size={16} className="text-blue-500" />
+                {t.templates}
               </button>
             </div>
           </div>
@@ -1211,6 +1305,7 @@ export default function App() {
         <InsightsContext.Provider value={insights}>
         <ReactFlowProvider>
           <ReactFlow
+            key={flowKey}
             nodes={nodes}
             edges={edges}
             onNodesChange={onNodesChange}
@@ -1292,6 +1387,17 @@ export default function App() {
         />
         </InsightsContext.Provider>
       </aside>
+
+      {/* Templates Gallery */}
+      {isTemplatesOpen && (
+        <TemplatesGallery
+          lang={lang}
+          theme={theme}
+          onClose={() => setIsTemplatesOpen(false)}
+          replacesWork={nodes.length > 1 || edges.length > 0}
+          onPick={applyTemplate}
+        />
+      )}
 
       {/* Code Preview Modal */}
       {isPreviewOpen && (

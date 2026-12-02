@@ -46,6 +46,7 @@ const text = {
     routeEmpty: "No endpoints and no controller: this route generates nothing.",
     routeProtected: "Protected by Auth: requests need a JWT.",
     modelNoService: "Not connected to a service: no endpoints use this model.",
+    modelAuthUser: "Used by Auth for /auth/register and /auth/login. Passwords are stored hashed and never returned.",
     modelNoFields: "No fields defined.",
     serviceEmpty: "No model and no rules connected: this service does nothing.",
     serviceNoController: "Not connected to a controller: no route can reach it.",
@@ -79,6 +80,7 @@ const text = {
     routeEmpty: "Sem endpoints e sem controller: esta rota não gera nada.",
     routeProtected: "Protegida por Auth: as requisições precisam de JWT.",
     modelNoService: "Sem service ligado: nenhum endpoint usa este model.",
+    modelAuthUser: "Usado pelo Auth em /auth/register e /auth/login. As senhas são guardadas com hash e nunca são retornadas.",
     modelNoFields: "Nenhum campo definido.",
     serviceEmpty: "Sem model e sem regras: este service não faz nada.",
     serviceNoController: "Sem controller ligado: nenhuma rota chega até ele.",
@@ -136,7 +138,8 @@ export function computeInsights(nodes: any[], edges: any[], lang: Lang = "en"): 
 
   for (const model of plan.models) {
     const notes: NodeNote[] = [];
-    if (!plan.services.some(s => s.models.some(m => m.id === model.id))) notes.push(warn(t.modelNoService));
+    if (model.isAuthUser) notes.push(info(t.modelAuthUser));
+    else if (!plan.services.some(s => s.models.some(m => m.id === model.id))) notes.push(warn(t.modelNoService));
     if (model.fields.length === 0) notes.push(warn(t.modelNoFields));
     result.set(model.id, { notes });
   }
