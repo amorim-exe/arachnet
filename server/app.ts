@@ -1,28 +1,6 @@
 import express from "express";
-import Database from "better-sqlite3";
+import { createStore } from "./store.js";
 import { buildProjectZip, buildProjectFiles, generateOpenApiSpec, isGeneratorLanguage } from "../src/generators/index.js";
-
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS projects (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    graph_data TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`;
-
-function openDatabase(dbPath: string) {
-  try {
-    const db = new Database(dbPath);
-    db.exec(SCHEMA);
-    return db;
-  } catch (e) {
-    console.error(`Could not open ${dbPath}, falling back to in-memory database`, e);
-    const db = new Database(":memory:");
-    db.exec(SCHEMA);
-    return db;
-  }
-}
 
 function safeFileName(name: unknown) {
   const cleaned = String(name || "").replace(/[^a-zA-Z0-9._-]/g, "-").replace(/^-+|-+$/g, "");
@@ -30,19 +8,25 @@ function safeFileName(name: unknown) {
 }
 
 export function createApp(dbPath: string) {
-  const db = openDatabase(dbPath);
+  const storeReady = createStore(dbPath);
+  storeReady.then(s => console.log(`Project storage: ${s.kind}`), e => console.error("Project storage failed to start", e));
   const app = express();
   app.use(express.json({ limit: "50mb" }));
 
-  app.get("/api/health", (_req, res) => {
-    res.json({ status: "ok", environment: process.env.NODE_ENV });
+  app.get("/api/health", async (_req, res) => {
+    const store = await storeReady.catch(() => null);
+    res.json({ status: "ok", environment: process.env.NODE_ENV, storage: store?.kind ?? "unavailable" });
   });
 
-  app.post("/api/projects", (req, res) => {
+  app.post("/api/projects", async (req, res) => {
+    const { id, name, graphData } = req.body || {};
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) return res.status(400).json({ error: "Invalid project id" });
+    if (typeof name !== "string" || !name.trim() || name.length > 200) return res.status(400).json({ error: "Invalid project name" });
+    if (!graphData || typeof graphData !== "object" || !Array.isArray(graphData.nodes) || !Array.isArray(graphData.edges)) {
+      return res.status(400).json({ error: "graphData must have nodes and edges arrays" });
+    }
     try {
-      const { id, name, graphData } = req.body;
-      db.prepare("INSERT OR REPLACE INTO projects (id, name, graph_data) VALUES (?, ?, ?)")
-        .run(id, name, JSON.stringify(graphData));
+      await (await storeReady).save({ id, name: name.trim(), graphData });
       res.json({ success: true });
     } catch (e) {
       console.error(e);
@@ -50,11 +34,11 @@ export function createApp(dbPath: string) {
     }
   });
 
-  app.get("/api/projects/:id", (req, res) => {
+  app.get("/api/projects/:id", async (req, res) => {
     try {
-      const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(req.params.id) as any;
+      const project = await (await storeReady).get(req.params.id);
       if (!project) return res.status(404).json({ error: "Project not found" });
-      res.json({ ...project, graph_data: JSON.parse(project.graph_data) });
+      res.json(project);
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to load project" });
