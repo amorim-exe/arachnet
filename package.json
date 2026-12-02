@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@scalar/api-reference-react": "^0.8.64",
+    "@supabase/supabase-js": "^2.120.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/js-cookie": "^3.0.6",
     "@vitejs/plugin-react": "^5.0.4",
